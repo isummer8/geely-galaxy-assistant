@@ -113,8 +113,8 @@ class UserInfo {
             'aconclose': '关闭空调',
             'steerwheelheaton': '打开方向盘加热',
             'steerwheelheatoff': '关闭方向盘加热',
-            'opentrunk': '打开后备箱',
-            'closetrunk': '关闭后备箱',
+            'opentrunk': '解锁后备箱',
+            'closetrunk': '上锁后备箱',
             'engineon': '远程启动引擎',
             'rapidheat': '极速升温',
             'rapidcool': '极速降温',
@@ -1122,12 +1122,16 @@ class UserInfo {
     async controlDoor(action) {
         try {
             // 根据动作设置参数
-            // 后备箱：实测 door 端点必须 target=null + value='trunk'（target 传字符串会 B00006）
+            // 【实测结论 2026-11-29】
+            // 云端 door 端点忽略 value='trunk'：发 opentrunk 后四车门全部解锁
+            // （drv/pass 2→1），但 trunkOpenStatus 始终为 0 ——备箱根本没弹开。
+            // 与官方 App 行为一致：只能「解锁」备箱，弹开靠车钥匙长按。
+            // 因此不再伪装成「打开」，改为明确的解锁/上锁语义。
             const params = {
                 'opendoor': { type: 1, target: null, value: null, name: '打开' },
                 'closedoor': { type: 2, target: null, value: null, name: '关闭' },
-                'opentrunk': { type: 1, target: null, value: 'trunk', name: '打开' },
-                'closetrunk': { type: 2, target: null, value: 'trunk', name: '关闭' }
+                'opentrunk': { type: 1, target: null, value: 'trunk', name: '解锁' },
+                'closetrunk': { type: 2, target: null, value: 'trunk', name: '上锁' }
             }[action];
 
             if (!params) {
@@ -1159,27 +1163,32 @@ class UserInfo {
             // 执行车锁控制请求
             let result = await httpRequest(options);
 
-            if (result.code == 0) {
+            // 必须返回布尔值：MQTT 命令分发用 `success = await this.xxx()` 接结果，
+            // 没有 return 会得到 undefined，走 else 分支报「未知命令」且不更新状态。
+            if (result && result.code == 0) {
                 $.DoubleLog(`✅${params.name}车锁成功！`);
                 Notify = 1;
+                return true;
             } else {
                 $.DoubleLog(`❌ ${getFormattedTimestamp()} ${params.name}车锁失败！`);
                 console.log("⚠️失败原因:", result);
                 Notify = 1;
+                return false;
             }
         } catch (e) {
             console.log(e);
+            return false;
         }
     }
 
     //打开车锁函数
-    async opendoor() {await this.controlDoor('opendoor');}
+    async opendoor() {return await this.controlDoor('opendoor');}
     //关闭车锁函数
-    async closedoor() {await this.controlDoor('closedoor');}
+    async closedoor() {return await this.controlDoor('closedoor');}
 
-    // 后备箱：解锁 / 上锁（走 door 端点 target=trunk）
-    async opentrunk() {await this.controlDoor('opentrunk');}
-    async closetrunk() {await this.controlDoor('closetrunk');}
+    // 后备箱：解锁 / 上锁（实测只能解锁，不能弹开）
+    async opentrunk() {return await this.controlDoor('opentrunk');}
+    async closetrunk() {return await this.controlDoor('closetrunk');}
 
     // 远程启动引擎（对应能力清单 remote_start_engine）
     // 实测：noEngine 端点必须传完整的 climate 风格请求体（带 conditioner/duration/
@@ -3459,6 +3468,17 @@ class UserInfo {
                         // 合并到上一份完整状态里发送：sensorTopic 是一份完整状态负载，
                         // 只发部分字段会把胎压/油量等其余字段从 topic 上抹掉
                         // （HA 收到缺字段的 payload 会让对应实体变 unknown）。
+                        // 方向盘加热：必须先设锁，再构建状态。
+                        // 实测（2026-11-29）：云端 steerWhlHeatgAvlSts 在命令后有 20~25 秒滞后
+                        //   开机 paaSw=1 → +8s 变 1；关机 paaSw=0 → +10s 仍是 1，+25s 才变 2
+                        // 不先设锁的话，currentStatus 里的 checkStatus('steerwheel') 会读到旧值，
+                        // HomeKit 立刻被写回错误状态 —— 表现就是「按了没反应 / 要按两次」。
+                        // 锁窗口取 90 秒：覆盖 PAA 的 90 秒自动超时周期，之后交回云端真值。
+                        if (command === 'steerwheel') {
+                            this._swhLockVal = state;
+                            this._swhLockUntil = Date.now() + 90000;
+                        }
+
                         const currentStatus = {
                             ...(this.lastSensorData || {}),
                             // 使用统一的状态检测方法，但当前命令使用临时状态
@@ -3481,12 +3501,6 @@ class UserInfo {
                         };
                         this.lastSensorData = currentStatus;
 
-                        // 方向盘加热：锁定 75 秒，期间 checkStatus('steerwheel') 返回命令结果，
-                        // 不让存在延迟的云端字段把状态冲掉（PAA 90 秒后自动结束，届时解锁）。
-                        if (command === 'steerwheel') {
-                            this._swhLockVal = state;
-                            this._swhLockUntil = Date.now() + 75000;
-                        }
                         await this.sendMqttMessage(sensorTopic, currentStatus);
 
                         // 状态已推出，现在才恢复周期同步（不 await，避免阻塞命令循环）。
@@ -3582,7 +3596,7 @@ class UserInfo {
         // 云端状态字段有 20~60 秒延迟。这段时间内沿用上一条命令的结果，
         // 避免 60 秒周期同步把刚设置的状态覆盖成旧值。
         if (type === 'steerwheel' && this._swhLockUntil && Date.now() < this._swhLockUntil) {
-            return this._swhLockVal || 'OFF';
+            return (this._swhLockVal === 'ON') ? 'ON' : 'OFF';
         }
         return check() ? 'ON' : 'OFF';
     }
