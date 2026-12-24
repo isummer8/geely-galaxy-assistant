@@ -1,0 +1,1 @@
+{"name":"geely-mqtt","private":true,"dependencies":{"crypto-js":"^4.1.1","got":"^11.8.6","iconv-lite":"^0.7.3","mqtt":"^5.16.1","tough-cookie":"^6.1.0"}}

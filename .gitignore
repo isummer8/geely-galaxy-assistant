@@ -1,0 +1,8 @@
+node_modules/
+geely.env
+.env
+*.bak
+*.bak-*
+community/queue.json
+community/.publish.lock
+parking_photos/

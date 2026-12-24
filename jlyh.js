@@ -59,6 +59,30 @@ let defaultFeatures = ['info', 'photo'];  // 当 defaultRunAll=false 时，默�
 let defaultEnableMqtt = true; // 默认MQTT模式：false 表示默认不启动MQTT监听，true 表示默认启动
 let showInfoLogs = false; // 控制是否在执行功能时显示信息获取相关的日志，默认如果执行功能则不显示
 const ckName = "jlyh";
+// 社区文章 ID：新版本 App 签到前要求先完成「社区内容点赞」(USER_SIGN_000026)。
+// 默认用实测可用的一篇社区长文，可用环境变量 jlyh_article 覆盖。
+const signArticleId = (typeof process !== 'undefined' && process.env && process.env.jlyh_article) || '2134889600919977984';
+// 敏感凭据全部来自环境变量，不写入仓库。可参考 geely.env.example。
+const APP_SECRET_ENV = {
+    204453306: 'JLYH_SECRET_204453306',
+    204373120: 'JLYH_SECRET_204373120',
+    204167276: 'JLYH_SECRET_204167276',
+    204168364: 'JLYH_SECRET_204168364',
+    204179735: 'JLYH_SECRET_204179735',
+    204195485: 'JLYH_SECRET_204195485',
+    204853711: 'JLYH_SECRET_204853711',
+};
+function getAppSecret(key) {
+    const name = APP_SECRET_ENV[Number(key)];
+    const value = name && process.env && process.env[name];
+    if (!value) throw new Error(`缺少环境变量 ${name || 'JLYH_SECRET_*'}（appKey=${key}）`);
+    return value;
+}
+function getNewGatewayCode() {
+    const value = process.env && process.env.JLYH_NEW_GATEWAY_CODE;
+    if (!value) throw new Error('缺少环境变量 JLYH_NEW_GATEWAY_CODE');
+    return value;
+}
 const $ = new Env("吉利银河");
 let msg = "";
 
@@ -84,9 +108,10 @@ class UserInfo {
         this.ckStatus = true;
         this.token = '';
         this.refreshToken = str.split('&')[0]; // 分隔符
-        this.articleId = '';
+        this.articleId = signArticleId;
         this.deviceSN = str.split('&')[1];
         this.switchStatus = {};  // 用于存储所有功能开关状态
+        this.openUserId = (typeof process !== 'undefined' && process.env && process.env.JLYH_OPEN_USER_ID) || '';  // 新版网关 status 接口要求 openUserId，放环境变量
         this.vehicleInfo = {};   // 用于存储车辆信息
         this.vehicleStatus = {}; // 用于存储车辆状态信息
         this.firstTokenRefresh = true; // 添加标记，用于跟踪是否是首次刷新token
@@ -296,20 +321,7 @@ class UserInfo {
         // console.log(ee);
 
         // app的Key对应的不同加密编码
-        let sercetKey
-        if (key == 204453306) {
-            sercetKey = `uUwSi6m9m8Nx3Grx7dQghyxMpOXJKDGu`
-        } else if (key == 204373120) {
-            sercetKey = `XfH7OiOe07vorWwvGQdCqh6quYda9yGW`
-        } else if (key == 204167276) {
-            sercetKey = `5XfsfFBrUEF0fFiAUmAFFQ6lmhje3iMZ`
-        } else if (key == 204168364) {
-            sercetKey = `NqYVmMgH5HXol8RB8RkOpl8iLCBakdRo`
-        } else if (key == 204179735) {
-            sercetKey = `UhmsX3xStU4vrGHGYtqEXahtkYuQncMf`
-        } else if (key == 204195485) {
-            sercetKey = `CqPwP83wzdjesmLeDuzK6SljsYN5PvRM`
-        }
+        let sercetKey = getAppSecret(key);
         // 生成 HMAC-SHA256 加密结果
         const hmacSha256 = crypto.createHmac('sha256', sercetKey);
         hmacSha256.update(ee);
@@ -361,8 +373,8 @@ class UserInfo {
 
         // 根据不同的key设置不同的签名头字段
         let signatureHeaders;
-        if (key == 204373120) {
-            // vc域名使用这个签名头
+        if (key == 204373120 || key == 204853711) {
+            // 旧 vc / 新版 iov-service-galaxy 网关使用这个签名头
             signatureHeaders = 'x-ca-appcode,x-ca-nonce,x-ca-timestamp,x-ca-key';
         } else if (key == 204195485) {
             // 充电模块
@@ -373,13 +385,13 @@ class UserInfo {
         }
 
         // Determine appcode based on key for signature calculation
-        let appcode = key == 204373120 ? 'usp-gateway-code' : null;
+        let appcode = key == 204373120 ? 'usp-gateway-code' : (key == 204853711 ? getNewGatewayCode() : null);
         let contentType = key == 204195485 ? "application/json; charset=UTF-8" : "application/json; charset=utf-8";
         let signature = this.calculateHmacSha256("POST", "application/json; charset=utf-8", content_md5, contentType, formattedDate, key, uuid, timestamp, path, appcode)
         let headers = {
             'date': formattedDate,
             'x-ca-signature': signature,
-            'x-ca-appcode': key == 204373120 ? 'usp-gateway-code' : 'SWGeelyCode',
+            'x-ca-appcode': key == 204373120 ? 'usp-gateway-code' : (key == 204853711 ? getNewGatewayCode() : 'SWGeelyCode'),
             'x-ca-nonce': uuid,
             'x-ca-key': key,
             'ca_version': 1,
@@ -416,10 +428,18 @@ class UserInfo {
             headers["taenantid"] = 569001701001
             headers["svcsid"] = ""
         } else if (key == 204373120) {
-            // vc域名(驻车图片等功能)
+            // 旧 vc 域名
             headers["usetoken"] = 1
             headers["host"] = `galaxy-vc.geely.com`
             headers["x-refresh-token"] = true
+        } else if (key == 204853711) {
+            // 新版 iov-service-galaxy 网关
+            headers["usetoken"] = 1
+            headers["host"] = `iov-service-galaxy.geely.com`
+            headers["x-refresh-token"] = true
+            headers["x-ca-stage"] = "RELEASE"
+            headers["appVersion"] = "2.0.0"
+            headers["sweet_security_info"] = '{"appVersion":"2.0.0","platform":"android"}'
         } else if (key == 204195485) {
             // 充电模块
             headers["host"] = `api-recharge.geely.com`
@@ -739,12 +759,13 @@ class UserInfo {
                 "dataTypeList": [
                     "all"
                 ],
-                "vin": this.vehicleInfo.vin
+                "vin": this.vehicleInfo.vin,
+                "openUserId": this.openUserId
             };
             // 使用getPostHeader生成请求头
             let options = {
-                url: `https://galaxy-vc.geely.com/vc/app/v1/vehicle/control/status`,
-                headers: this.getPostHeader(204373120, `/vc/app/v1/vehicle/control/status`, JSON.stringify(body)),
+                url: `https://iov-service-galaxy.geely.com/vc/app/v1/vehicle/control/status`,
+                headers: this.getPostHeader(204853711, `/vc/app/v1/vehicle/control/status`, JSON.stringify(body)),
                 body: JSON.stringify(body)
             };
 
@@ -799,8 +820,8 @@ class UserInfo {
             };
             // 使用getPostHeader生成请求头
             let options = {
-                url: `https://galaxy-vc.geely.com/vc/app/v1/vehicle/switch/status`,
-                headers: this.getPostHeader(204373120, `/vc/app/v1/vehicle/switch/status`, JSON.stringify(body)),
+                url: `https://iov-service-galaxy.geely.com/vc/app/v1/vehicle/switch/status`,
+                headers: this.getPostHeader(204853711, `/vc/app/v1/vehicle/switch/status`, JSON.stringify(body)),
                 body: JSON.stringify(body)
             };
 
@@ -843,8 +864,8 @@ class UserInfo {
                 "vin": this.vehicleInfo.vin
             };
             let options = {
-                url: `https://galaxy-vc.geely.com/vc/app/v1/vehicle/control/capability`,
-                headers: this.getPostHeader(204373120, `/vc/app/v1/vehicle/control/capability`, JSON.stringify(body)),
+                url: `https://iov-service-galaxy.geely.com/vc/app/v1/vehicle/control/capability`,
+                headers: this.getPostHeader(204853711, `/vc/app/v1/vehicle/control/capability`, JSON.stringify(body)),
                 body: JSON.stringify(body)
             };
             let result = await httpRequest(options);
@@ -880,8 +901,8 @@ class UserInfo {
                 "vin": this.vehicleInfo.vin
             };
             let options = {
-                url: `https://galaxy-vc.geely.com/vc/app/v1/reservation/getLastSoc`,
-                headers: this.getPostHeader(204373120, `/vc/app/v1/reservation/getLastSoc`, JSON.stringify(body)),
+                url: `https://iov-service-galaxy.geely.com/vc/app/v1/reservation/getLastSoc`,
+                headers: this.getPostHeader(204853711, `/vc/app/v1/reservation/getLastSoc`, JSON.stringify(body)),
                 body: JSON.stringify(body)
             };
             let result = await httpRequest(options);
@@ -985,6 +1006,94 @@ class UserInfo {
         }
     }
 
+    // 查询社区文章点赞状态
+    async articleUpvoteState(articleId = this.articleId) {
+        try {
+            const path = `/h5/v1/square/content/checkUserUpvote`;
+            const body = JSON.stringify({ "id": articleId });
+            const result = await httpRequest({
+                url: `https://galaxy-app.geely.com${path}`,
+                headers: this.getPostHeader(204453306, path, body),
+                body
+            });
+            if (result && result.code == 0 && result.data) {
+                const value = result.data.value;
+                return value === true || String(value).toLowerCase() === 'true';
+            }
+            console.log("⚠️查询社区文章点赞状态失败:", result);
+            return null;
+        } catch (e) {
+            console.log(e);
+            return null;
+        }
+    }
+
+    // 取消社区文章点赞
+    async cancelArticleUpvote(articleId = this.articleId) {
+        try {
+            const path = `/h5/v1/square/content/cancelUpvote`;
+            const body = JSON.stringify({ "id": articleId, "needCache": "0" });
+            const result = await httpRequest({
+                url: `https://galaxy-app.geely.com${path}`,
+                headers: this.getPostHeader(204453306, path, body),
+                body
+            });
+            if (result && result.code == 0) {
+                const value = result.data && result.data.value;
+                if (value === undefined || value === null || value === true || String(value).toLowerCase() === 'true') return true;
+            }
+            console.log("⚠️取消社区文章点赞失败:", result);
+            return false;
+        } catch (e) {
+            console.log(e);
+            return false;
+        }
+    }
+
+    // 给社区文章点赞
+    async createArticleUpvote(articleId = this.articleId) {
+        try {
+            const path = `/h5/v1/square/content/createUpvote`;
+            const body = JSON.stringify({ "id": articleId, "needCache": "0" });
+            const result = await httpRequest({
+                url: `https://galaxy-app.geely.com${path}`,
+                headers: this.getPostHeader(204453306, path, body),
+                body
+            });
+            if (result && result.code == 0) {
+                const value = result.data && result.data.value;
+                if (value === undefined || value === null || value === true || String(value).toLowerCase() === 'true') return true;
+            }
+            console.log("⚠️社区文章点赞失败:", result);
+            return false;
+        } catch (e) {
+            console.log(e);
+            return false;
+        }
+    }
+
+    // 新版本签到前必须先「完成社区内容点赞」(USER_SIGN_000026)。
+    // 已点过赞时先取消再点赞，保证本次确实产生一次新的点赞动作（实测有效）。
+    async ensureArticleLiked() {
+        const articleId = this.articleId;
+        if (!articleId) {
+            console.log("⚠️未配置社区文章ID，跳过签到前点赞");
+            return false;
+        }
+        const liked = await this.articleUpvoteState(articleId);
+        if (liked === true) {
+            $.DoubleLog(`ℹ️ ${getFormattedTimestamp()} 社区文章已点赞，取消后重新点赞...`);
+            await this.cancelArticleUpvote(articleId);
+        }
+        const ok = await this.createArticleUpvote(articleId);
+        if (ok) {
+            $.DoubleLog(`✅ ${getFormattedTimestamp()} 社区文章点赞完成`);
+        } else {
+            $.DoubleLog(`❌ ${getFormattedTimestamp()} 社区文章点赞未成功，继续尝试签到`);
+        }
+        return ok;
+    }
+
     // *********************************************************
     // 功能完成类函数
 
@@ -998,6 +1107,9 @@ class UserInfo {
                 await this.points();
                 return;
             }
+
+            // 新版本签到要求先给社区文章点赞（USER_SIGN_000026）
+            await this.ensureArticleLiked();
 
             // 准备请求体
             const body = {
@@ -1060,8 +1172,8 @@ class UserInfo {
 
             // 使用getPostHeader生成请求头
             let options = {
-                url: `https://galaxy-vc.geely.com/vc/app/v1/vehicle/control/switch`,
-                headers: this.getPostHeader(204373120, `/vc/app/v1/vehicle/control/switch`, JSON.stringify(body)),
+                url: `https://iov-service-galaxy.geely.com/vc/app/v1/vehicle/control/switch`,
+                headers: this.getPostHeader(204853711, `/vc/app/v1/vehicle/control/switch`, JSON.stringify(body)),
                 body: JSON.stringify(body)
             };
 
@@ -1097,8 +1209,8 @@ class UserInfo {
 
             // 使用getPostHeader生成请求头
             let options = {
-                url: `https://galaxy-vc.geely.com/vc/app/v1/vehicle/control/switch`,
-                headers: this.getPostHeader(204373120, `/vc/app/v1/vehicle/control/switch`, JSON.stringify(body)),
+                url: `https://iov-service-galaxy.geely.com/vc/app/v1/vehicle/control/switch`,
+                headers: this.getPostHeader(204853711, `/vc/app/v1/vehicle/control/switch`, JSON.stringify(body)),
                 body: JSON.stringify(body)
             };
 
@@ -1128,10 +1240,12 @@ class UserInfo {
             // 与官方 App 行为一致：只能「解锁」备箱，弹开靠车钥匙长按。
             // 因此不再伪装成「打开」，改为明确的解锁/上锁语义。
             const params = {
-                'opendoor': { type: 1, target: null, value: null, name: '打开' },
-                'closedoor': { type: 2, target: null, value: null, name: '关闭' },
-                'opentrunk': { type: 1, target: null, value: 'trunk', name: '解锁' },
-                'closetrunk': { type: 2, target: null, value: 'trunk', name: '上锁' }
+                'opendoor': { type: 1, target: null, position: 0, value: null, name: '打开' },
+                'closedoor': { type: 2, target: null, position: 0, value: null, name: '关闭' },
+                // App 2.0 实测：后备箱要传 position=null、target=1、value=null，
+                // 旧写法 value='trunk' 会把四个车门一起解锁。
+                'opentrunk': { type: 1, target: 1, position: null, value: null, name: '解锁后备箱' },
+                'closetrunk': { type: 2, target: 1, position: null, value: null, name: '上锁后备箱（云端未实现）' }
             }[action];
 
             if (!params) {
@@ -1145,7 +1259,7 @@ class UserInfo {
                 "lockPassword": null,
                 "password": null,
                 "platform": "2.0",
-                "position": 0,
+                "position": params.position,
                 "target": params.target,
                 "type": params.type,
                 "udId": null,
@@ -1155,8 +1269,8 @@ class UserInfo {
 
             // 使用getPostHeader生成请求头
             let options = {
-                url: `https://galaxy-vc.geely.com/vc/app/v1/vehicle/control/door`,
-                headers: this.getPostHeader(204373120, `/vc/app/v1/vehicle/control/door`, JSON.stringify(body)),
+                url: `https://iov-service-galaxy.geely.com/vc/app/v1/vehicle/control/door`,
+                headers: this.getPostHeader(204853711, `/vc/app/v1/vehicle/control/door`, JSON.stringify(body)),
                 body: JSON.stringify(body)
             };
 
@@ -1214,8 +1328,8 @@ class UserInfo {
             };
             const path = '/vc/app/v1/vehicle/control/noEngine';
             let options = {
-                url: `https://galaxy-vc.geely.com${path}`,
-                headers: this.getPostHeader(204373120, path, JSON.stringify(body)),
+                url: `https://iov-service-galaxy.geely.com${path}`,
+                headers: this.getPostHeader(204853711, path, JSON.stringify(body)),
                 body: JSON.stringify(body)
             };
             let result = await httpRequest(options);
@@ -1249,8 +1363,8 @@ class UserInfo {
 
             // 使用getPostHeader生成请求头
             let options = {
-                url: `https://galaxy-vc.geely.com/vc/app/v1/vehicle/control/search`,
-                headers: this.getPostHeader(204373120, `/vc/app/v1/vehicle/control/search`, JSON.stringify(body)),
+                url: `https://iov-service-galaxy.geely.com/vc/app/v1/vehicle/control/search`,
+                headers: this.getPostHeader(204853711, `/vc/app/v1/vehicle/control/search`, JSON.stringify(body)),
                 body: JSON.stringify(body)
             };
 
@@ -1303,8 +1417,8 @@ class UserInfo {
 
             // 使用getPostHeader生成请求头
             let options = {
-                url: `https://galaxy-vc.geely.com/vc/app/v1/vehicle/control/window`,
-                headers: this.getPostHeader(204373120, `/vc/app/v1/vehicle/control/window`, JSON.stringify(body)),
+                url: `https://iov-service-galaxy.geely.com/vc/app/v1/vehicle/control/window`,
+                headers: this.getPostHeader(204853711, `/vc/app/v1/vehicle/control/window`, JSON.stringify(body)),
                 body: JSON.stringify(body)
             };
 
@@ -1377,8 +1491,8 @@ class UserInfo {
 
             // 使用getPostHeader生成请求头
             let options = {
-                url: `https://galaxy-vc.geely.com/vc/app/v1/vehicle/control/noEngine`,
-                headers: this.getPostHeader(204373120, `/vc/app/v1/vehicle/control/noEngine`, JSON.stringify(body)),
+                url: `https://iov-service-galaxy.geely.com/vc/app/v1/vehicle/control/noEngine`,
+                headers: this.getPostHeader(204853711, `/vc/app/v1/vehicle/control/noEngine`, JSON.stringify(body)),
                 body: JSON.stringify(body)
             };
 
@@ -1443,8 +1557,8 @@ class UserInfo {
 
             // 使用getPostHeader生成请求头
             let options = {
-                url: `https://galaxy-vc.geely.com/vc/app/v1/vehicle/control/climate`,
-                headers: this.getPostHeader(204373120, `/vc/app/v1/vehicle/control/climate`, JSON.stringify(body)),
+                url: `https://iov-service-galaxy.geely.com/vc/app/v1/vehicle/control/climate`,
+                headers: this.getPostHeader(204853711, `/vc/app/v1/vehicle/control/climate`, JSON.stringify(body)),
                 body: JSON.stringify(body)
             };
 
@@ -1567,8 +1681,8 @@ class UserInfo {
 
             // 使用getPostHeader生成请求头
             let options = {
-                url: `https://galaxy-vc.geely.com/vc/app/v1/vehicle/control/temperature`,
-                headers: this.getPostHeader(204373120, `/vc/app/v1/vehicle/control/temperature`, JSON.stringify(body)),
+                url: `https://iov-service-galaxy.geely.com/vc/app/v1/vehicle/control/temperature`,
+                headers: this.getPostHeader(204853711, `/vc/app/v1/vehicle/control/temperature`, JSON.stringify(body)),
                 body: JSON.stringify(body)
             };
 
@@ -1678,8 +1792,8 @@ class UserInfo {
         try {
             const path = '/vc/app/v1/vehicle/control/temperature';
             const options = {
-                url: `https://galaxy-vc.geely.com${path}`,
-                headers: this.getPostHeader(204373120, path, JSON.stringify(body)),
+                url: `https://iov-service-galaxy.geely.com${path}`,
+                headers: this.getPostHeader(204853711, path, JSON.stringify(body)),
                 body: JSON.stringify(body),
             };
             const result = await httpRequest(options);
@@ -1710,8 +1824,8 @@ class UserInfo {
 
             // 使用getPostHeader生成请求头，注意这里使用的是vc域名的key
             let options = {
-                url: `https://galaxy-vc.geely.com/vc/app/v1/sentinel/queryPhotoList`,
-                headers: this.getPostHeader(204373120, `/vc/app/v1/sentinel/queryPhotoList`, JSON.stringify(body)),
+                url: `https://iov-service-galaxy.geely.com/vc/app/v1/sentinel/queryPhotoList`,
+                headers: this.getPostHeader(204853711, `/vc/app/v1/sentinel/queryPhotoList`, JSON.stringify(body)),
                 body: JSON.stringify(body)
             };
 
@@ -3294,6 +3408,7 @@ class UserInfo {
 
                     // 处理按钮按下事件
                     if (deviceType === 'button' && action === 'press') {
+                        await this.refresh_token(true);
                         let success = false;
                         switch(command) {
                             case 'rapidheat':
@@ -3340,8 +3455,8 @@ class UserInfo {
                         // ... 现有的开关处理代码 ...
                     }
 
-                    // 刷新token
-                    await this.refresh_token();
+                    // 刷新token（强制刷新，避免共享 refreshToken 被其它脚本刷新后本进程 token 失效）
+                    await this.refresh_token(true);
                     if (!this.ckStatus) {
                         $.DoubleLog(`❌ ${getFormattedTimestamp()} 账号CK失效，无法执行命令`);
                         return;
@@ -3558,8 +3673,8 @@ class UserInfo {
     // 更新并发送状态的函数
     async updateAndSendStatus() {
         try {
-            // 刷新token
-            await this.refresh_token();
+            // 刷新token（强制刷新，避免 token 被其它脚本刷新后本进程继续用旧 token）
+            await this.refresh_token(true);
             if (!this.ckStatus) {
                 process.stdout.write('');
                 $.DoubleLog(`❌ ${getFormattedTimestamp()} 账号CK失效，无法更新状态`);

@@ -1,0 +1,16 @@
+[Unit]
+Description=Geely Galaxy MQTT bridge (host Node, reads token from qinglong DB)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=/home/isummer/geely/geely.env
+Type=simple
+WorkingDirectory=/home/isummer/geely
+ExecStart=/bin/sh -c 'export jlyh="$(/usr/bin/python3 /home/isummer/geely/get_token.py)"; exec /usr/local/bin/node /home/isummer/geely/jlyh.js mqtt'
+Restart=always
+RestartSec=15
+NoNewPrivileges=no
+
+[Install]
+WantedBy=default.target

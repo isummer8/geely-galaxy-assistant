@@ -1,0 +1,10 @@
+[Unit]
+Description=Geely Galaxy community scheduled publisher
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=/home/isummer/geely/geely.env
+Type=oneshot
+WorkingDirectory=/home/isummer/geely/community
+ExecStart=/bin/sh -c 'export jlyh="$(/usr/bin/python3 /home/isummer/geely/get_token.py)"; exec /usr/local/bin/node /home/isummer/geely/community/publish.js'
