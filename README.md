@@ -137,5 +137,7 @@ systemctl --user enable --now geely-community.timer
 - 使用本脚本所造成的一切后果，与作者无关
 - 请遵守相关法律法规，不得用于非法用途
 
-## 作者
-微信：greenteacher46（加微信请说明来意，不接受免费咨询，可交流技术）
+## 作者与来源
+- 本项目基于 [suyunkai/geely-galaxy-assistant](https://github.com/suyunkai/geely-galaxy-assistant) 修改而来，原作者：suyunkai。
+- 本仓库的修改与维护：isummer8。
+- 感谢原项目提供的原始实现。
