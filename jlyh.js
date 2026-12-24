@@ -145,6 +145,8 @@ class UserInfo {
             'photo': '获取驻车图片',
             'startcharge': '启动充电',
             'stopcharge': '停止充电',
+            'chargeon': '车辆端开始充电',
+            'chargeoff': '车辆端停止充电',
             'capability': '车辆能力查询',
             'deviceinfo': '车机设备信息'
             // 如果要新增功能，在这里添加新功能的映射即可,不添加则会直接显示函数名
@@ -889,6 +891,84 @@ class UserInfo {
         } catch (e) {
             console.log(e);
             return null;
+        }
+    }
+
+    // 车辆端充电启停（新版网关 /reservation/charge/start）
+    async controlCharge(action) {
+        const chargeState = action === 'start' ? 'start' : 'stop';
+        const body = {
+            clientType: 2,
+            chargeState,
+            vin: this.vehicleInfo.vin,
+            chargeModel: 1,
+        };
+        const path = '/vc/app/v1/reservation/charge/start';
+        for (let attempt = 0; attempt < 3; attempt++) {
+            try {
+                const result = await httpRequest({
+                    url: `https://iov-service-galaxy.geely.com${path}`,
+                    headers: this.getPostHeader(204853711, path, JSON.stringify(body)),
+                    body: JSON.stringify(body),
+                });
+                if (result && result.code == 0) {
+                    $.DoubleLog(`✅ 车辆端${chargeState === 'start' ? '开始' : '停止'}充电成功`);
+                    Notify = 1;
+                    return true;
+                }
+                if (result && result.code === 'VC05602' && attempt < 2) {
+                    $.DoubleLog(`⏳ 车辆有指令正在执行，等待后重试 (${attempt + 1}/2)`);
+                    await new Promise(resolve => setTimeout(resolve, 8000));
+                    continue;
+                }
+                $.DoubleLog(`❌ 车辆端${chargeState === 'start' ? '开始' : '停止'}充电失败`);
+                console.log('⚠️失败原因:', result);
+                Notify = 1;
+                return false;
+            } catch (e) {
+                console.log(e);
+            }
+        }
+        return false;
+    }
+
+    async chargeon() { return await this.controlCharge('start'); }
+    async chargeoff() { return await this.controlCharge('stop'); }
+
+    // 设置充电上限（新版网关 /reservation/charge/config）
+    async setChargeSOC(soc) {
+        const value = parseInt(soc, 10);
+        if (!Number.isFinite(value) || value < 50 || value > 100) {
+            $.DoubleLog(`❌ 充电上限必须是 50~100 的整数: ${soc}`);
+            return false;
+        }
+        try {
+            const body = {
+                clientType: 2,
+                udId: null,
+                vin: this.vehicleInfo.vin,
+                setting: 1,
+                soc: String(value),
+            };
+            const path = '/vc/app/v1/reservation/charge/config';
+            const result = await httpRequest({
+                url: `https://iov-service-galaxy.geely.com${path}`,
+                headers: this.getPostHeader(204853711, path, JSON.stringify(body)),
+                body: JSON.stringify(body),
+            });
+            if (result && result.code == 0) {
+                this.lastSoc = String(value);
+                $.DoubleLog(`✅ 充电上限设置为 ${value}%`);
+                Notify = 1;
+                return true;
+            }
+            $.DoubleLog(`❌ 设置充电上限失败`);
+            console.log('⚠️失败原因:', result);
+            Notify = 1;
+            return false;
+        } catch (e) {
+            console.log(e);
+            return false;
         }
     }
 
@@ -2277,6 +2357,11 @@ class UserInfo {
                 // 充电枪连接状态：云端字段名是 disChargeConnectStatus（原补丁写的
                 // statusOfChargerConnection 不存在，导致该实体一直拿不到值）
                 charger_connection: this.vehicleStatus.vehicleBatteryStatus?.disChargeConnectStatus,
+                engine_hood_open: this.vehicleStatus.vehicleDoorCoverStatus?.engineHoodOpenStatus === '1' ? 'ON' : 'OFF',
+                fuel_lid_open: this.vehicleStatus.vehicleDoorCoverStatus?.tankFlapStatus === '1' ? 'ON' : 'OFF',
+                charge_lid_ac_open: this.vehicleStatus.vehicleDoorCoverStatus?.acChargeLidStatus === '1' ? 'ON' : 'OFF',
+                charge_lid_dc_open: this.vehicleStatus.vehicleDoorCoverStatus?.dcOrAcDcChargeLidStatus === '1' ? 'ON' : 'OFF',
+                parking_comfort: this.switchStatus?.parkingComfortStatus === '1' ? 'ON' : 'OFF',
                 // ---- 方向盘 / 座椅 加热通风状态 ----
                 steerwheel_state: this.checkStatus('steerwheel'),
                 seatheat_fl_state: this.checkStatus('seatheat_fl'),
@@ -2720,6 +2805,24 @@ class UserInfo {
                         model: this.vehicleInfo.seriesNameVs,
                         manufacturer: "Geely"
                     }
+                },
+                charge_limit: {
+                    name: "充电上限",
+                    command_topic: `homeassistant/number/geely_${this.vehicleInfo.vin}/charge_limit/set`,
+                    state_topic: `homeassistant/sensor/geely_${this.vehicleInfo.vin}/state`,
+                    value_template: "{{ value_json.target_soc }}",
+                    min: 50,
+                    max: 100,
+                    step: 5,
+                    unit_of_measurement: "%",
+                    icon: "mdi:battery-charging-80",
+                    unique_id: `geely_${this.vehicleInfo.vin}_charge_limit`,
+                    device: {
+                        identifiers: [`geely_${this.vehicleInfo.vin}`],
+                        name: "吉利银河",
+                        model: this.vehicleInfo.seriesNameVs,
+                        manufacturer: "Geely"
+                    }
                 }
             };
 
@@ -2998,6 +3101,55 @@ class UserInfo {
                     unique_id: `geely_${this.vehicleInfo.vin}_trunk_open`,
                     device: { identifiers: [`geely_${this.vehicleInfo.vin}`] }
                 },
+                engine_hood_open: {
+                    name: "引擎盖",
+                    state_topic: `homeassistant/sensor/geely_${this.vehicleInfo.vin}/state`,
+                    value_template: "{{ value_json.engine_hood_open }}",
+                    payload_on: "ON", payload_off: "OFF",
+                    device_class: "opening",
+                    icon: "mdi:car",
+                    unique_id: `geely_${this.vehicleInfo.vin}_engine_hood_open`,
+                    device: { identifiers: [`geely_${this.vehicleInfo.vin}`] }
+                },
+                fuel_lid_open: {
+                    name: "加油口盖",
+                    state_topic: `homeassistant/sensor/geely_${this.vehicleInfo.vin}/state`,
+                    value_template: "{{ value_json.fuel_lid_open }}",
+                    payload_on: "ON", payload_off: "OFF",
+                    device_class: "opening",
+                    icon: "mdi:gas-station",
+                    unique_id: `geely_${this.vehicleInfo.vin}_fuel_lid_open`,
+                    device: { identifiers: [`geely_${this.vehicleInfo.vin}`] }
+                },
+                charge_lid_ac_open: {
+                    name: "交流充电口盖",
+                    state_topic: `homeassistant/sensor/geely_${this.vehicleInfo.vin}/state`,
+                    value_template: "{{ value_json.charge_lid_ac_open }}",
+                    payload_on: "ON", payload_off: "OFF",
+                    device_class: "opening",
+                    icon: "mdi:ev-plug-type2",
+                    unique_id: `geely_${this.vehicleInfo.vin}_charge_lid_ac_open`,
+                    device: { identifiers: [`geely_${this.vehicleInfo.vin}`] }
+                },
+                charge_lid_dc_open: {
+                    name: "直流充电口盖",
+                    state_topic: `homeassistant/sensor/geely_${this.vehicleInfo.vin}/state`,
+                    value_template: "{{ value_json.charge_lid_dc_open }}",
+                    payload_on: "ON", payload_off: "OFF",
+                    device_class: "opening",
+                    icon: "mdi:ev-plug-ccs2",
+                    unique_id: `geely_${this.vehicleInfo.vin}_charge_lid_dc_open`,
+                    device: { identifiers: [`geely_${this.vehicleInfo.vin}`] }
+                },
+                parking_comfort: {
+                    name: "驻车舒适模式",
+                    state_topic: `homeassistant/sensor/geely_${this.vehicleInfo.vin}/state`,
+                    value_template: "{{ value_json.parking_comfort }}",
+                    payload_on: "ON", payload_off: "OFF",
+                    icon: "mdi:seat",
+                    unique_id: `geely_${this.vehicleInfo.vin}_parking_comfort`,
+                    device: { identifiers: [`geely_${this.vehicleInfo.vin}`] }
+                },
                 battery_maint: {
                     name: "电池维温状态",
                     state_topic: `homeassistant/sensor/geely_${this.vehicleInfo.vin}/state`,
@@ -3065,6 +3217,18 @@ class UserInfo {
                     device: {
                         identifiers: [`geely_${this.vehicleInfo.vin}`]
                     }
+                },
+                chargeon: {
+                    name: "车辆端开始充电",
+                    command_topic: `homeassistant/button/geely_${this.vehicleInfo.vin}/chargeon/press`,
+                    unique_id: `geely_${this.vehicleInfo.vin}_chargeon`,
+                    device: { identifiers: [`geely_${this.vehicleInfo.vin}`] }
+                },
+                chargeoff: {
+                    name: "车辆端停止充电",
+                    command_topic: `homeassistant/button/geely_${this.vehicleInfo.vin}/chargeoff/press`,
+                    unique_id: `geely_${this.vehicleInfo.vin}_chargeoff`,
+                    device: { identifiers: [`geely_${this.vehicleInfo.vin}`] }
                 }
             };
 
@@ -3252,7 +3416,7 @@ class UserInfo {
                 const topics = [
                     `homeassistant/switch/geely_${this.vehicleInfo.vin}/+/set`,
                     `homeassistant/button/geely_${this.vehicleInfo.vin}/+/press`,
-                    `homeassistant/number/geely_${this.vehicleInfo.vin}/ac_temp/set`,
+                    `homeassistant/number/geely_${this.vehicleInfo.vin}/+/set`,
                     `homeassistant/switch/+/charging/set`
                 ];
                 
@@ -3329,6 +3493,24 @@ class UserInfo {
                         return;
                     }
 
+                    // 处理充电上限设置
+                    if (deviceType === 'number' && command === 'charge_limit' && action === 'set') {
+                        const soc = parseInt(state, 10);
+                        if (!isNaN(soc) && soc >= 50 && soc <= 100) {
+                            await this.refresh_token(true);
+                            if (await this.setChargeSOC(soc)) {
+                                const sensorTopic = `homeassistant/sensor/geely_${this.vehicleInfo.vin}/state`;
+                                await this.sendMqttMessage(sensorTopic, {
+                                    ...this.lastSensorData,
+                                    target_soc: String(soc)
+                                });
+                            }
+                        } else {
+                            $.DoubleLog(`❌ 充电上限超出范围: ${state}`);
+                        }
+                        return;
+                    }
+
                     // 处理温度设置
                     if (deviceType === 'number' && command === 'ac_temp' && action === 'set') {
                         const temp = parseFloat(state);
@@ -3379,6 +3561,12 @@ class UserInfo {
                             case 'windowclose':
                                 await this.windowclose();
                                 success = true;
+                                break;
+                            case 'chargeon':
+                                success = await this.chargeon();
+                                break;
+                            case 'chargeoff':
+                                success = await this.chargeoff();
                                 break;
                         }
                         

@@ -35,3 +35,17 @@
 - `jlyh.js` 在 MQTT 命令、按钮、周期状态更新前强制刷新 token
 
 所有 AppSecret/appcode 已改为环境变量，配置模板见项目根目录 `geely.env.example`。
+
+
+## 充电相关接口实测（2026-12-24）
+- 预约充电查询：`POST /vc/app/v1/reservation/charge/query`
+  - body: `{"clientType":2,"udId":null,"vin":"..."}`
+  - 返回 `data.chargingTask`；车端没有预约计划时各字段为 null
+- 车辆端充电启停：`POST /vc/app/v1/reservation/charge/start`
+  - body: `{"clientType":2,"chargeState":"start|stop","vin":"...","chargeModel":1}`
+  - 返回 `code:0`；如刚下发过其它指令会返回 `VC05602`（有正在执行的指令），等待约 8 秒重试即可
+  - 当前车辆状态未实际插枪充电时，启动/停止指令可返回成功但电池电流不变
+- 充电上限：`POST /vc/app/v1/reservation/charge/config`
+  - body: `{"clientType":2,"udId":null,"vin":"...","setting":1,"soc":"90"}`
+  - 实测设置为 90 后 `/vc/app/v1/reservation/getLastSoc` 的 `targetSOCVal` 变为 90，再设置 100 恢复
+- 新增 HA 实体：`number.geely_<vin>_charge_limit`、`button.../chargeon`、`button.../chargeoff`
