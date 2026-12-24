@@ -7,10 +7,11 @@
 - 请求头增加 `x-ca-stage: RELEASE`
 - 新版 `status` 请求体需要 `clientType`、`statusType: "local"`、`dataTypeList: ["all"]`、`vin`、`openUserId`
 
-## 仍在旧网关的接口
-- `POST /vc/app/v1/vehicle/control/myList`：新网关返回 404，车辆列表仍走旧网关
-- `POST /vc/api/v1/carAdapter/getDeviceInfo`：旧车机适配接口
-- 新 App 自身的哨兵文件列表仍使用旧基址；驻车图片接口已经可在新网关使用
+## 旧网关依赖的收口
+- `POST /vc/app/v1/vehicle/control/myList`：新网关返回 404，已不再调用；VIN 改为 `JLYH_VIN` 环境变量，车型码用 `JLYH_SERIES_CODE`
+- `POST /vc/api/v1/carAdapter/getDeviceInfo`：新版网关没有对应接口，`deviceinfo` 已停用旧调用
+- 新 App 自身的哨兵文件列表仍使用旧基址，但本脚本未使用该接口；驻车图片接口已经在新网关验证通过
+- 当前脚本所有车控/状态请求均走 `iov-service-galaxy.geely.com`，`galaxy-vc.geely.com` 仅在历史代码/文档中出现
 
 ## 路径坑
 新 App 根据 App 类型选择路径。银河 App（`com.geelygalaxy.customer`）：

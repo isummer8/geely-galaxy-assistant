@@ -65,7 +65,6 @@ const signArticleId = (typeof process !== 'undefined' && process.env && process.
 // 敏感凭据全部来自环境变量，不写入仓库。可参考 geely.env.example。
 const APP_SECRET_ENV = {
     204453306: 'JLYH_SECRET_204453306',
-    204373120: 'JLYH_SECRET_204373120',
     204167276: 'JLYH_SECRET_204167276',
     204168364: 'JLYH_SECRET_204168364',
     204179735: 'JLYH_SECRET_204179735',
@@ -373,8 +372,8 @@ class UserInfo {
 
         // 根据不同的key设置不同的签名头字段
         let signatureHeaders;
-        if (key == 204373120 || key == 204853711) {
-            // 旧 vc / 新版 iov-service-galaxy 网关使用这个签名头
+        if (key == 204853711) {
+            // 新版 iov-service-galaxy 网关使用这个签名头
             signatureHeaders = 'x-ca-appcode,x-ca-nonce,x-ca-timestamp,x-ca-key';
         } else if (key == 204195485) {
             // 充电模块
@@ -385,13 +384,13 @@ class UserInfo {
         }
 
         // Determine appcode based on key for signature calculation
-        let appcode = key == 204373120 ? 'usp-gateway-code' : (key == 204853711 ? getNewGatewayCode() : null);
+        let appcode = key == 204853711 ? getNewGatewayCode() : null;
         let contentType = key == 204195485 ? "application/json; charset=UTF-8" : "application/json; charset=utf-8";
         let signature = this.calculateHmacSha256("POST", "application/json; charset=utf-8", content_md5, contentType, formattedDate, key, uuid, timestamp, path, appcode)
         let headers = {
             'date': formattedDate,
             'x-ca-signature': signature,
-            'x-ca-appcode': key == 204373120 ? 'usp-gateway-code' : (key == 204853711 ? getNewGatewayCode() : 'SWGeelyCode'),
+            'x-ca-appcode': key == 204853711 ? getNewGatewayCode() : 'SWGeelyCode',
             'x-ca-nonce': uuid,
             'x-ca-key': key,
             'ca_version': 1,
@@ -427,11 +426,6 @@ class UserInfo {
             delete headers["x-refresh-token"]
             headers["taenantid"] = 569001701001
             headers["svcsid"] = ""
-        } else if (key == 204373120) {
-            // 旧 vc 域名
-            headers["usetoken"] = 1
-            headers["host"] = `galaxy-vc.geely.com`
-            headers["x-refresh-token"] = true
         } else if (key == 204853711) {
             // 新版 iov-service-galaxy 网关
             headers["usetoken"] = 1
@@ -703,46 +697,22 @@ class UserInfo {
         }
     }
 
-    //获取车辆信息函数
+    // 车辆基础信息：不再请求旧网关 myList，使用 JLYH_VIN 环境变量
     async mylist() {
         try {
-            // 准备请求体
-            const body = {};
-
-            // 使用getPostHeader生成请求头
-            let options = {
-                url: `https://galaxy-vc.geely.com/vc/app/v1/vehicle/control/myList`,
-                headers: this.getPostHeader(204373120, `/vc/app/v1/vehicle/control/myList`, JSON.stringify(body)),
-                body: JSON.stringify(body)
-            };
-
-            let result = await httpRequest(options);
-
-            if (result.code == 0) {
-                if (showInfoLogs) $.DoubleLog(`✅ ${getFormattedTimestamp()} 获取车辆基本信息成功！`);
-                // 显示原始返回信息
-                if (showInfoLogs) $.DoubleLog(`🔍 ${getFormattedTimestamp()} 车辆信息原始数据: ${JSON.stringify(result.data)}`);
-                
-                if (result.data && result.data.length > 0) {
-                    this.vehicleInfo = result.data[0];  // 保存车辆信息
-                    
-                    // 格式化显示车辆信息
-                    if (showInfoLogs) {
-                        $.DoubleLog(`🚗 ${getFormattedTimestamp()} 车辆基本信息：`);
-                        for (const [key, value] of Object.entries(this.vehicleInfoNames)) {
-                            if (this.vehicleInfo[key]) {
-                                $.DoubleLog(`  ${value.name}: ${this.vehicleInfo[key]}`);
-                            }
-                        }
-                    }
-                } else {
-                    $.DoubleLog(`❌ ${getFormattedTimestamp()} 获取车辆信息失败，未找到车辆数据！`);
-                    Notify = 1;
-                }
-            } else {
-                $.DoubleLog(`❌ ${getFormattedTimestamp()} 获取车辆基本信息失败！`);
-                console.log("⚠️失败原因:", result);
+            const vin = String((process.env && process.env.JLYH_VIN) || this.vehicleInfo.vin || '').trim();
+            if (!vin) {
+                $.DoubleLog(`❌ ${getFormattedTimestamp()} 缺少 JLYH_VIN 环境变量，无法初始化车辆信息`);
                 Notify = 1;
+                return;
+            }
+            this.vehicleInfo = {
+                ...(this.vehicleInfo || {}),
+                vin,
+                seriesCode: (process.env && process.env.JLYH_SERIES_CODE) || this.vehicleInfo.seriesCode || '',
+            };
+            if (showInfoLogs) {
+                $.DoubleLog(`✅ ${getFormattedTimestamp()} 车辆基本信息：VIN ${vin}`);
             }
         } catch (e) {
             console.log(e);
@@ -922,35 +892,10 @@ class UserInfo {
         }
     }
 
-    // 获取车机设备信息
+    // 获取车机设备信息：新版网关没有对应接口，不再调用旧网关
     async deviceinfo() {
-        try {
-            const body = {
-                "carSeriesCode": this.vehicleInfo.seriesCode || "E245",
-                "brandCode": "GALAXY"
-            };
-            let options = {
-                url: `https://galaxy-vc.geely.com/vc/api/v1/carAdapter/getDeviceInfo`,
-                headers: this.getPostHeader(204373120, `/vc/api/v1/carAdapter/getDeviceInfo`, JSON.stringify(body)),
-                body: JSON.stringify(body)
-            };
-            let result = await httpRequest(options);
-            if (result.code == 0 && result.data) {
-                this.deviceInfo = result.data;
-                $.DoubleLog(`✅ ${getFormattedTimestamp()} 车机设备信息：`);
-                for (const device of result.data) {
-                    $.DoubleLog(`  设备型号: ${device.deviceModel}`);
-                    $.DoubleLog(`  WiFi名称: ${device.wifiName}`);
-                    $.DoubleLog(`  WiFi密码: ${device.wifiPwd}`);
-                    $.DoubleLog(`  固件版本: ${device.version}`);
-                }
-            } else {
-                $.DoubleLog(`❌ ${getFormattedTimestamp()} 获取车机设备信息失败！`);
-                console.log("⚠️失败原因:", result);
-            }
-        } catch (e) {
-            console.log(e);
-        }
+        $.DoubleLog(`ℹ️ 新版网关不提供车机设备信息接口，已停用旧网关 carAdapter 调用`);
+        return null;
     }
 
     //查询积分函数

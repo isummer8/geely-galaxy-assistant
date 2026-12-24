@@ -27,14 +27,16 @@ chmod 600 geely.env
 ```
 
 必填变量：
-- `JLYH_SECRET_204453306`、`JLYH_SECRET_204373120`、`JLYH_SECRET_204167276`、`JLYH_SECRET_204168364`、`JLYH_SECRET_204179735`、`JLYH_SECRET_204195485`
+- `JLYH_SECRET_204453306`、`JLYH_SECRET_204167276`、`JLYH_SECRET_204168364`、`JLYH_SECRET_204179735`、`JLYH_SECRET_204195485`
 - `JLYH_SECRET_204853711`：App 2.0 新网关的 AppSecret
 - `JLYH_NEW_GATEWAY_CODE`：App 2.0 新网关 appcode
 - `JLYH_OPEN_USER_ID`：新版网关状态接口要求的 openUserId
+- `JLYH_VIN`：车辆 VIN（新版本不再请求旧网关 myList）
 
 可选变量：
 - `JLYH_ARTICLE`：签到前自动点赞的社区文章 ID（不填用内置默认值）
 - `QINGLONG_DB`：`get_token.py` 读取的青龙数据库路径
+- `JLYH_SERIES_CODE`：车型系列码（可选，日志/兼容用）
 
 systemd 服务通过 `EnvironmentFile=/home/isummer/geely/geely.env` 加载；青龙面板则在环境变量里配置同名变量，或在执行前 `source geely.env`。
 
@@ -126,7 +128,8 @@ systemctl --user enable --now geely-community.timer
 `get_token.py` 默认从 `/opt/docker/qinglong/ql/db/database.sqlite` 读取青龙的 `jlyh` 变量，可通过 `QINGLONG_DB` 覆盖。
 
 ## 2026-12 更新
-- 适配吉利银河 App 2.0 新版网关 `https://iov-service-galaxy.geely.com`：状态、能力、车锁/后备箱、车窗、空调、除霜、净化、方向盘、座椅、极速升降、哨兵、驻车图片、SOC 查询已切到新网关；`myList` 和 `deviceInfo` 保留旧网关。
+- 适配吉利银河 App 2.0 新版网关 `https://iov-service-galaxy.geely.com`：状态、能力、车锁/后备箱、车窗、空调、除霜、净化、方向盘、座椅、极速升降、哨兵、驻车图片、SOC 查询等全部车控请求都走新网关。
+- 不再调用旧网关：`myList` 改用 `JLYH_VIN` 环境变量；`deviceinfo` 在新版网关没有对应接口，已停用旧 `carAdapter` 调用。
 - 修复 App 2.0 签到前要求先完成社区内容点赞（`USER_SIGN_000026`）：签到前自动确保文章已点赞。
 - 后备箱参数按 App 2.0 修正为 `target=1`、`position=null`、`value=null`，只解锁尾门锁扣，不再误解锁四门。
 - 修复社区定时发布脚本和 `geely-mqtt` 共用 `refreshToken` 时偶发 `user-login-invalid-expired`，导致 HomeKit 命令无反应的问题：发布器无任务不再刷新 token，MQTT 命令/状态更新前强制刷新 token。
