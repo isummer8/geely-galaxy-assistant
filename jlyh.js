@@ -1122,13 +1122,100 @@ class UserInfo {
     // *********************************************************
     // 功能完成类函数
 
+    // 获取签到页基础数据（盲盒列表）
+    async signBaseData() {
+        try {
+            const path = '/app/v1/sign/getBaseData';
+            const result = await httpRequest({
+                url: `https://galaxy-app.geely.com${path}`,
+                headers: this.getGetHeader(204453306, path),
+            });
+            if (result && result.code == 0 && result.data) return result.data;
+            console.log('⚠️获取签到盲盒数据失败:', result);
+            return null;
+        } catch (e) {
+            console.log(e);
+            return null;
+        }
+    }
+
+    // 开启一个盲盒（POST /app/v1/sign/openMysteryBox）
+    // 新签到页会给盲盒请求加 methodType=7 / appVersion / use_security=true
+    async openMysteryBox(id) {
+        if (!id) return null;
+        try {
+            const path = '/app/v1/sign/openMysteryBox';
+            const body = JSON.stringify({ id });
+            const headers = this.getPostHeader(204453306, path, body);
+            headers.methodType = '7';
+            headers.methodtype = '7';
+            headers.appVersion = '2.0.0';
+            headers.use_security = 'true';
+            const result = await httpRequest({
+                url: `https://galaxy-app.geely.com${path}`,
+                headers,
+                body,
+            });
+            if (result && result.code == 0) {
+                const prize = result.data || {};
+                $.DoubleLog(`🎁 ${getFormattedTimestamp()} 盲盒开启成功: ${prize.prizeContent || '(无奖品内容)'}${prize.prizeType ? `，类型 ${prize.prizeType}` : ''}`);
+                Notify = 1;
+                return prize;
+            }
+            $.DoubleLog(`❌ ${getFormattedTimestamp()} 盲盒开启失败: ${result && result.msg ? result.msg : '未知错误'}`);
+            console.log('⚠️盲盒失败原因:', result);
+            return null;
+        } catch (e) {
+            console.log(e);
+            return null;
+        }
+    }
+
+    // 自动开启签到盲盒并领奖：
+    // 1) 先处理 sign/add 响应里的 mysteryBoxPops；
+    // 2) 再查 getBaseData，补开之前签到但没开的盲盒（mysteryBoxOpenState != 1）。
+    async openDailyMysteryBoxes(signData = null) {
+        const opened = new Set();
+        let openedCount = 0;
+        const tryOpen = async (id) => {
+            if (!id) return;
+            const key = String(id);
+            if (opened.has(key)) return;
+            opened.add(key);
+            if (await this.openMysteryBox(id)) openedCount++;
+            await new Promise(resolve => setTimeout(resolve, 1000));
+        };
+
+        if (signData && Array.isArray(signData.mysteryBoxPops)) {
+            for (const box of signData.mysteryBoxPops) {
+                await tryOpen(box && box.id);
+            }
+        }
+
+        const base = await this.signBaseData();
+        if (base && Array.isArray(base.boxVos)) {
+            for (const box of base.boxVos) {
+                if (!box) continue;
+                if (box.userMysteryBoxId && String(box.mysteryBoxOpenState) !== '1') {
+                    await tryOpen(box.userMysteryBoxId);
+                }
+            }
+        }
+
+        if (openedCount > 0) {
+            $.DoubleLog(`✅ ${getFormattedTimestamp()} 本次共开启 ${openedCount} 个盲盒`);
+        }
+        return openedCount;
+    }
+
     //签到函数
     async sign() {
         try {
             // 先检查签到状态
             const hasSignedToday = await this.signstate();
             if (hasSignedToday) {
-                // 即使已经签到，也查询一下积分
+                // 即使已经签到，也补开之前未开的盲盒并查询积分
+                await this.openDailyMysteryBoxes();
                 await this.points();
                 return;
             }
@@ -1154,7 +1241,8 @@ class UserInfo {
             // 检查返回结果
             if (result.code == 0) {
                 $.DoubleLog(`✅ ${getFormattedTimestamp()} 签到成功！`);
-                // 签到成功后查询积分
+                // 签到成功后自动开盲盒并领奖，再查询积分
+                await this.openDailyMysteryBoxes(result.data);
                 await this.points();
                 Notify = 1;
             } else {

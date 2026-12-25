@@ -4,6 +4,7 @@
 - 查询车辆信息（位置、电量、温度等）
 - 打开/关闭哨兵模式
 - 每日签到获取积分
+- 签到成功后自动开启盲盒并领奖；已签到时也会补开之前未开启的盲盒
 - 查询积分
 - 车辆远程控制（车锁、后备箱、车窗、空调、座椅、方向盘加热等）
 - 支持 MQTT 服务，可接入 HomeAssistant / HomeKit
@@ -131,6 +132,7 @@ systemctl --user enable --now geely-community.timer
 - 适配吉利银河 App 2.0 新版网关 `https://iov-service-galaxy.geely.com`：状态、能力、车锁/后备箱、车窗、空调、除霜、净化、方向盘、座椅、极速升降、哨兵、驻车图片、SOC 查询等全部车控请求都走新网关。
 - 不再调用旧网关：`myList` 改用 `JLYH_VIN` 环境变量；`deviceinfo` 在新版网关没有对应接口，已停用旧 `carAdapter` 调用。
 - 修复 App 2.0 签到前要求先完成社区内容点赞（`USER_SIGN_000026`）：签到前自动确保文章已点赞。
+- 签到流程增加每日盲盒自动开箱：处理 `sign/add` 返回的 `mysteryBoxPops`，并查询 `getBaseData` 补开历史未开启盲盒；开箱结果（`prizeContent` / `prizeType`）写入日志。
 - 后备箱参数按 App 2.0 修正为 `target=1`、`position=null`、`value=null`，只解锁尾门锁扣，不再误解锁四门。
 - 修复社区定时发布脚本和 `geely-mqtt` 共用 `refreshToken` 时偶发 `user-login-invalid-expired`，导致 HomeKit 命令无反应的问题：发布器无任务不再刷新 token，MQTT 命令/状态更新前强制刷新 token。
 - 方向盘加热/座椅加热/通风添加状态锁和延迟同步，避免云端 20–60 秒状态回传延迟覆盖刚设置的状态。
