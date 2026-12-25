@@ -39,7 +39,23 @@ appVersion: 2.0.0
 use_security: true
 ```
 
-成功返回 `data.prizeContent`、`data.prizeType`。`prizeType = 3` 是实物奖品，需要在 App 内选择收货地址，否则会失效。
+成功返回 `data.prizeContent`、`data.prizeType`。`prizeType = 3` 是实物奖品，需要在 3 天内绑定收货地址，否则会失效。
+
+### 绑定实物奖品收货地址
+
+```http
+POST https://galaxy-app.geely.com/app/v1/sign/updateSignPrizeAddress
+```
+
+请求体：
+
+```json
+{"addressId":"<收货地址ID字符串>","id":<盲盒ID>}
+```
+
+`addressId` 是 App 收货地址里的地址 ID（字符串，避免长整型精度丢失）；`id` 是刚开启的盲盒 ID。
+
+jlyh.js 里通过可选环境变量 `JLYH_SIGN_ADDRESS_ID` 配置；`prizeType = 3` 时自动绑定。账号没有地址时先通过 `GET /api/v1/address/paging?pageNo=1` 查现有地址，缺少再用 `POST /api/v1/address/create` 创建。
 
 ## jlyh.js 逻辑
 
