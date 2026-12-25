@@ -36,6 +36,7 @@ chmod 600 geely.env
 
 可选变量：
 - `JLYH_ARTICLE`：签到前自动点赞的社区文章 ID（不填用内置默认值）
+- `JLYH_SIGN_ADDRESS_ID`：可选，签到盲盒实物奖品自动绑定的收货地址 ID（从 App 收货地址列表里取 addressId）
 - `QINGLONG_DB`：`get_token.py` 读取的青龙数据库路径
 - `JLYH_SERIES_CODE`：车型系列码（可选，日志/兼容用）
 

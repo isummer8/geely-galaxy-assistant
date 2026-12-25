@@ -1139,6 +1139,30 @@ class UserInfo {
         }
     }
 
+    // 绑定签到盲盒实物奖品的收货地址
+    async updateSignPrizeAddress(addressId, boxId) {
+        if (!addressId || !boxId) return false;
+        try {
+            const path = '/app/v1/sign/updateSignPrizeAddress';
+            const body = JSON.stringify({ addressId: String(addressId), id: boxId });
+            const result = await httpRequest({
+                url: `https://galaxy-app.geely.com${path}`,
+                headers: this.getPostHeader(204453306, path, body),
+                body,
+            });
+            if (result && result.code == 0) {
+                $.DoubleLog(`✅ ${getFormattedTimestamp()} 实物盲盒已绑定收货地址`);
+                return true;
+            }
+            $.DoubleLog(`❌ ${getFormattedTimestamp()} 实物盲盒绑定收货地址失败: ${result && result.msg ? result.msg : '未知错误'}`);
+            console.log('⚠️绑定地址失败原因:', result);
+            return false;
+        } catch (e) {
+            console.log(e);
+            return false;
+        }
+    }
+
     // 开启一个盲盒（POST /app/v1/sign/openMysteryBox）
     // 新签到页会给盲盒请求加 methodType=7 / appVersion / use_security=true
     async openMysteryBox(id) {
@@ -1159,6 +1183,15 @@ class UserInfo {
             if (result && result.code == 0) {
                 const prize = result.data || {};
                 $.DoubleLog(`🎁 ${getFormattedTimestamp()} 盲盒开启成功: ${prize.prizeContent || '(无奖品内容)'}${prize.prizeType ? `，类型 ${prize.prizeType}` : ''}`);
+                // 实物奖品（prizeType=3）必须在 3 天内绑定收货地址，否则失效
+                if (String(prize.prizeType) === '3') {
+                    const addressId = process.env.JLYH_SIGN_ADDRESS_ID;
+                    if (addressId) {
+                        prize.addressBound = await this.updateSignPrizeAddress(addressId, id);
+                    } else {
+                        $.DoubleLog('⚠️ 实物盲盒未配置 JLYH_SIGN_ADDRESS_ID，需在 App 内手动选择收货地址');
+                    }
+                }
                 Notify = 1;
                 return prize;
             }
