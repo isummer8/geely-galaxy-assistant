@@ -597,10 +597,14 @@ class UserInfo {
         if (showInfoLogs) {
             $.DoubleLog(`🚗🚗🚗🚗🚗🚗🚗🚗🚗🚗`);
         }
-        await this.mylist();        // 获取车辆信息
-        await this.controlstatus(); // 获取车辆状态信息
-        await this.switchstatus();  // 获取车辆功能开关信息
-        await this.getLastSoc();    // 获取最新SOC电量
+        await this.mylist(); // 本地环境变量读取 VIN，不发网络请求
+        // controlstatus / switchstatus / getLastSoc 使用同一个 VIN 和 token，
+        // 彼此没有依赖，并发拉取，缩短状态刷新和 MQTT 启动时间。
+        await Promise.all([
+            this.controlstatus(),
+            this.switchstatus(),
+            this.getLastSoc(),
+        ]);
     }
 
     // 执行功能
@@ -1216,7 +1220,8 @@ class UserInfo {
             if (opened.has(key)) return;
             opened.add(key);
             if (await this.openMysteryBox(id)) openedCount++;
-            await new Promise(resolve => setTimeout(resolve, 1000));
+            // 盲盒本身必须按顺序开；只需留很短的间隔，避免无意义的 1 秒等待
+            await new Promise(resolve => setTimeout(resolve, 100));
         };
 
         if (signData && Array.isArray(signData.mysteryBoxPops)) {
